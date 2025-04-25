@@ -54,5 +54,3 @@ private:
     rclcpp::Publisher<JointStateMsg>::SharedPtr joint_state_publisher;
 };
 #endif
-
-RCLCPP_COMPONENTS_REGISTER_NODE(SerialPort)

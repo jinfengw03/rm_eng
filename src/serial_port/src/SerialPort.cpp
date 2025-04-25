@@ -194,5 +194,7 @@ void SerialPort::readPayload() {
                    });
 }
 
+RCLCPP_COMPONENTS_REGISTER_NODE(SerialPort)
+
 
 

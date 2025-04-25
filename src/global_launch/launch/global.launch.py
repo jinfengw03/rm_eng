@@ -1,57 +1,133 @@
-import launch
 from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.conditions import IfCondition
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
-from launch.actions import DeclareLaunchArgument
+from launch_ros.substitutions import FindPackageShare
 
 
 def generate_launch_description():
-    ld = LaunchDescription()
-    hik_camera_launch = launch.actions.IncludeLaunchDescription(
-        launch.launch_description_sources.PythonLaunchDescriptionSource(
-            '/home/engineer/code/rm_eng/src/hik_camera/launch/hik_camera.launch.py'
+    use_hik_camera_arg = DeclareLaunchArgument(
+        'use_hik_camera',
+        default_value='false',
+        description='Launch third-party hik_camera driver (requires MVS SDK and removed COLCON_IGNORE)'
+    )
+    use_serial_port_arg = DeclareLaunchArgument(
+        'use_serial_port',
+        default_value='false',
+        description='Launch serial_port hardware bridge node'
+    )
+    use_front_sign_detector_arg = DeclareLaunchArgument(
+        'use_front_sign_detector',
+        default_value='false',
+        description='Launch front_sign_detector perception node'
+    )
+    execute_trajectory_arg = DeclareLaunchArgument(
+        'execute_trajectory',
+        default_value='false',
+        description='Allow rm_eng_auto_control to execute planned MoveIt2 trajectories'
+    )
+    publish_default_slot_arg = DeclareLaunchArgument(
+        'publish_default_slot',
+        default_value='false',
+        description='Publish a hardcoded test slot obstacle on rm_eng_auto_control startup'
+    )
+    publish_simulated_joint_states_arg = DeclareLaunchArgument(
+        'publish_simulated_joint_states',
+        default_value='true',
+        description='Publish /joint_states from rm_eng_action_server (set false when serial_port is active)'
+    )
+    image_topic_arg = DeclareLaunchArgument(
+        'image_topic',
+        default_value='/camera1/image_raw',
+        description='Input image topic for front_sign_detector'
+    )
+    show_debug_windows_arg = DeclareLaunchArgument(
+        'show_debug_windows',
+        default_value='false',
+        description='Enable OpenCV imshow debug windows in front_sign_detector'
+    )
+
+    hik_camera_launch = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            PathJoinSubstitution([
+                FindPackageShare('hik_camera'), 'launch', 'hik_camera.launch.py'
+            ])
+        ),
+        condition=IfCondition(LaunchConfiguration('use_hik_camera'))
+    )
+
+    moveit_demo_launch = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            PathJoinSubstitution([
+                FindPackageShare('robotic_arm_moveit_config'), 'launch', 'demo.launch.py'
+            ])
         )
     )
+
     serial_port_node = Node(
         name='serial_port_node',
         package='serial_port',
         executable='serial_port_node',
         output='both',
+        condition=IfCondition(LaunchConfiguration('use_serial_port'))
     )
-    robotic_arm_moveit_config_node = launch.actions.IncludeLaunchDescription(
-        launch.launch_description_sources.PythonLaunchDescriptionSource(
-            '/home/engineer/code/rm_eng/src/robotic_arm_moveit_config/launch/demo.launch.py'
-        )
-    )
+
     rm_eng_action_server_node = Node(
         name='rm_eng_action_server_node',
         package='rm_eng_action_server',
         executable='rm_eng_action_server_node',
         output='screen',
+        parameters=[{
+            'publish_simulated_joint_states': LaunchConfiguration('publish_simulated_joint_states'),
+        }],
     )
-    rm_eng_auto_control_node = Node (
+
+    rm_eng_auto_control_node = Node(
         name='rm_eng_auto_control_node',
         package='rm_eng_auto_control',
         executable='rm_eng_auto_control_node',
-        output='log',
-        arguments=['--ros-args', '--log-level', 'info']
+        output='screen',
+        parameters=[{
+            'execute_trajectory': LaunchConfiguration('execute_trajectory'),
+            'publish_default_slot': LaunchConfiguration('publish_default_slot'),
+        }],
     )
-    front_sign_detection_node = Node(
+
+    front_sign_detector_node = Node(
         name='front_sign_detector_node',
         package='front_sign_detector',
         executable='front_sign_detector_node',
         output='screen',
+        parameters=[{
+            'image_topic': LaunchConfiguration('image_topic'),
+            'show_debug_windows': LaunchConfiguration('show_debug_windows'),
+        }],
+        condition=IfCondition(LaunchConfiguration('use_front_sign_detector'))
     )
+
     goal_state_publisher_node = Node(
         name='goal_state_publisher_node',
         package='goal_state_publisher',
         executable='goal_state_publisher_node',
         output='screen',
     )
-    #ld.add_action(hik_camera_launch)
-    # ld.add_action(serial_port_node)
-    ld.add_action(robotic_arm_moveit_config_node)
-    ld.add_action(rm_eng_action_server_node)
-    ld.add_action(rm_eng_auto_control_node)
-    # ld.add_action(front_sign_detection_node)
-    ld.add_action(goal_state_publisher_node)
-    return ld
+
+    return LaunchDescription([
+        use_hik_camera_arg,
+        use_serial_port_arg,
+        use_front_sign_detector_arg,
+        execute_trajectory_arg,
+        publish_default_slot_arg,
+        publish_simulated_joint_states_arg,
+        image_topic_arg,
+        show_debug_windows_arg,
+        hik_camera_launch,
+        moveit_demo_launch,
+        serial_port_node,
+        rm_eng_action_server_node,
+        rm_eng_auto_control_node,
+        front_sign_detector_node,
+        goal_state_publisher_node,
+    ])

@@ -6,7 +6,7 @@
   <description>
      An automatically generated package with all the configuration and launch files for using the robotic_arm with the MoveIt Motion Planning Framework
   </description>
-  <maintainer email="stardust122110@gmail.com">stardust</maintainer>
+  <maintainer email="jinfeng.wang25@gmail.com">Jinfeng Wang</maintainer>
 
   <license>BSD</license>
 

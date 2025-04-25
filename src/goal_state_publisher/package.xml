@@ -2,18 +2,19 @@
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
   <name>goal_state_publisher</name>
-  <version>0.0.0</version>
-  <description>TODO: Package description</description>
-  <maintainer email="2409602366@qq.com">dji</maintainer>
-  <license>TODO: License declaration</license>
+  <version>0.1.0</version>
+  <description>Throttles detected sucker goal poses from /sucker_goal to /goal_state.</description>
+  <maintainer email="jinfeng.wang25@gmail.com">Jinfeng Wang</maintainer>
+  <license>MIT</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
-  <depend>serial_port</depend>
+
   <depend>rclcpp</depend>
-  <depend>geometry_msgs</depend>
   <depend>rclcpp_components</depend>
+  <depend>geometry_msgs</depend>
   <depend>tf2</depend>
   <depend>msg_interfaces</depend>
+
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>ament_lint_common</test_depend>
 

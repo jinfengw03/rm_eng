@@ -6,7 +6,7 @@
 #include <mutex>
 #include "sensor_msgs/msg/joint_state.hpp"
 #include "control_msgs/action/follow_joint_trajectory.hpp"
-#include "../../serial_port/include/serial_port/RMEngJointState.hpp"
+#include "serial_port/RMEngJointState.hpp"
 class rm_eng_action_server : public rclcpp::Node
 {
 public:
