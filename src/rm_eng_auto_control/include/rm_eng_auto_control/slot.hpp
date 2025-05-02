@@ -6,8 +6,7 @@
 #define BUILD_SLOT_HPP
 #include <moveit_msgs/msg/collision_object.hpp>
 #include <geometry_msgs/msg/pose.hpp>
-#include <tf2/LinearMath/Quaternion.h>
-#include <tf2_geometry_msgs/tf2_geometry_msgs.h>
+#include <string>
 #include <vector>
 
 class SlotObstacle
