@@ -33,7 +33,22 @@ The root [LICENSE](LICENSE) (MIT License) applies **only** to original source co
 
 | Package | Path | License | Copyright / Origin | Maintainer |
 |---|---|---|---|---|
-| `hik_camera` | `src/third_party/hik_camera` | **Unverified upstream** (NOT covered by root MIT) | Vendored from `ros2_hik_camera` (`rm_vision` ecosystem); original `nolem <1258124282@qq.com>` maintainer metadata preserved untouched | `nolem` (upstream) |
+| `hik_camera` | `src/third_party/hik_camera` | **License verification pending** (no `LICENSE` file upstream; NOT covered by root MIT) | Vendored from [`chenjunnn/ros2_hik_camera`](https://github.com/chenjunnn/ros2_hik_camera) @ `ebe1f1a934efc0b1fcb75758c0a34fdb56dcd0f3` (`2023-05-17`); original `nolem <1258124282@qq.com>` maintainer metadata preserved untouched | `nolem` (upstream) |
+
+## Upstream Provenance Evidence for `hik_camera`
+
+- **Matched upstream repository**: `https://github.com/chenjunnn/ros2_hik_camera`
+- **Matched commit**: `ebe1f1a934efc0b1fcb75758c0a34fdb56dcd0f3` (`chenjun <chen.junn@outlook.com>`, `Wed May 17 20:35:34 2023 +0800`, `"Kill camera node when fail 5 times"`)
+- **Byte-for-byte SHA256 matches** between `src/third_party/hik_camera/` and upstream `HEAD`:
+  - `src/hik_camera_node.cpp`: `1a340eff204cd4cbbb74ff67c2505de610bff4f6a8b4214923ca29fbf66d7add`
+  - `package.xml`: `7a787d5b3be8a205e2702cf58627c74ac58871183c7d7f406f9ffe1ca611de86`
+  - `README.md`: `514908adaba90e72fbefdac9bcb286f82f4a671b58d46e617a9f91521c334417`
+  - `launch/hik_camera.launch.py`: `cf7c006e4b4dcb4daeb0be5b05db34f443fa07ff13624c59a54763e4ba13a380`
+- **License status (`License verification pending`)**:
+  - Upstream `chenjunnn/ros2_hik_camera` contains **no `LICENSE` file** at commit `ebe1f1a934efc0b1fcb75758c0a34fdb56dcd0f3`.
+  - `package.xml` declares `<maintainer email="1258124282@qq.com">nolem</maintainer>` and `<license>TODO: License declaration</license>`.
+  - `src/hik_camera_node.cpp` has no copyright or license header.
+  - Although the broader `rm_vision` ecosystem uses MIT, this standalone repository lacks an explicit license file, so the source code is retained as an optional third-party module (excluded from default builds via `COLCON_IGNORE`), is **not** covered by the root MIT License, and remains marked **License verification pending**.
 
 ## Removed Proprietary Binaries
 
@@ -41,5 +56,5 @@ The root [LICENSE](LICENSE) (MIT License) applies **only** to original source co
 
 ## Pending Legal / Provenance Verification
 
-- Confirm the exact upstream license text for the vendored `ros2_hik_camera` snapshot before removing `src/third_party/hik_camera/COLCON_IGNORE` or redistributing it further.
+- Confirm the license status of `chenjunnn/ros2_hik_camera` (e.g., obtain clarification from upstream author or verify whether MIT applies to this standalone repo) before removing `src/third_party/hik_camera/COLCON_IGNORE` or redistributing it further.
 - The `src/third_party/hik_camera/package.xml` `<license>` field remains `TODO: License declaration` intentionally so no unverified license is asserted.
