@@ -1,16 +1,16 @@
-# rm_eng — Vision-Guided Robotic Arm Workspace
+# rm_eng
 
-ROS 2 Humble workspace for a 6-DOF RoboMaster Engineer robotic arm combining monocular exchange-slot pose localization, MoveIt2 motion planning with dynamic collision scene updates, trajectory action bridging, and serial MCU communication.
+ROS 2 Humble workspace for a 6-DOF RoboMaster Engineer robotic arm. It covers monocular exchange-slot localization, MoveIt2 motion planning with collision scene updates, and a serial bridge to the onboard MCU.
 
-## System Architecture
+## Architecture
 
 ### Intended Architecture
 
 ```mermaid
 flowchart LR
-    Cam[hik_camera<br/>optional third_party] --> Det[front_sign_detector<br/>SQPnP slot localization]
+    Cam[hik_camera<br/>optional third_party] --> Det[front_sign_detector<br/>SQPnP localization]
     Det -->|/slot_state| Plan[rm_eng_auto_control<br/>MoveIt2 + Planning Scene]
-    Det -->|/sucker_goal| Goal[goal_state_publisher<br/>time-throttled forwarder]
+    Det -->|/sucker_goal| Goal[goal_state_publisher<br/>throttled forwarder]
     Goal -->|/goal_state| Plan
     Plan -->|FollowJointTrajectory| Act[rm_eng_action_server]
     Act -->|/goal_joint_states| Ser[serial_port<br/>14-byte MCU frames]
@@ -18,54 +18,45 @@ flowchart LR
     Act -.->|/joint_states sim| Plan
 ```
 
-### Implemented Modules
+### Packages
 
-Core Pipeline (`src/`, built by default):
+Core pipeline (`src/`, built by default):
 
 | Package | Role |
 |---|---|
-| [msg_interfaces](src/msg_interfaces) | Defines `SlotState.msg` (`slot_stabled` + `geometry_msgs/PoseStamped`) |
-| [robotic_arm](src/robotic_arm) | 6-DOF URDF model and STL meshes |
-| [robotic_arm_moveit_config](src/robotic_arm_moveit_config) | MoveIt2 SRDF, KDL kinematics, OMPL planning, and controller configs (BSD) |
-| [front_sign_detector](src/front_sign_detector) | Monocular OpenCV SQPnP detector for front exchange-slot localization |
-| [goal_state_publisher](src/goal_state_publisher) | Throttles `/sucker_goal` into `/goal_state` using ROS time delta |
-| [rm_eng_auto_control](src/rm_eng_auto_control) | MoveIt2 planning node and `SlotObstacle` collision scene publisher |
-| [rm_eng_action_server](src/rm_eng_action_server) | `FollowJointTrajectory` action server with name-based 6-DOF joint mapping |
-| [serial_port](src/serial_port) | Boost.Asio serial bridge converting `JointState` messages to/from 14-byte frames |
-| [global_launch](src/global_launch) | Top-level launch file with explicit feature flags |
+| [msg_interfaces](src/msg_interfaces) | `SlotState.msg` (`slot_stabled` + `geometry_msgs/PoseStamped`) |
+| [robotic_arm](src/robotic_arm) | 6-DOF URDF and STL meshes |
+| [robotic_arm_moveit_config](src/robotic_arm_moveit_config) | MoveIt2 SRDF, KDL kinematics, OMPL, and controller configs (BSD) |
+| [front_sign_detector](src/front_sign_detector) | Monocular SQPnP detector for front exchange-slot pose |
+| [goal_state_publisher](src/goal_state_publisher) | Rate-limits `/sucker_goal` onto `/goal_state` |
+| [rm_eng_auto_control](src/rm_eng_auto_control) | MoveIt2 planning node and `SlotObstacle` scene updates |
+| [rm_eng_action_server](src/rm_eng_action_server) | `FollowJointTrajectory` server with name-based 6-DOF mapping |
+| [serial_port](src/serial_port) | Boost.Asio serial bridge for 14-byte MCU frames |
+| [global_launch](src/global_launch) | Top-level launch file |
 
-Experimental / Auxiliary (`src/experimental/`, excluded via `COLCON_IGNORE`): `side_sign_detector`, `mine_detector` (includes `best.onnx` and `best.pt`), `mine_detector_python` (uses shared `best.pt`), `arm_control_test`, `d435i_test`, `t265_pose_publisher`.
+Experimental packages (`src/experimental/`, excluded via `COLCON_IGNORE`): `side_sign_detector`, `mine_detector` (includes `best.onnx` and `best.pt`), `mine_detector_python`, `arm_control_test`, `d435i_test`, and `t265_pose_publisher`.
 
-Optional Third-Party Driver (`src/third_party/hik_camera/`, excluded via `COLCON_IGNORE`): vendored `ros2_hik_camera` wrapper for Hikvision USB3 industrial cameras. Proprietary MVS SDK binaries are not redistributed; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Optional third-party driver (`src/third_party/hik_camera/`, excluded via `COLCON_IGNORE`): vendored `ros2_hik_camera` wrapper for Hikvision USB3 cameras. It requires a locally installed official Hikvision/Hikrobot MVS SDK (`/opt/MVS` or `-DHIK_MVS_ROOT=/path/to/MVS`); see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ### Default Launch Behavior
 
-Running `global.launch.py` without overrides starts **planning and simulation only**:
+Running `global.launch.py` without arguments starts planning and simulation only:
 
-- Active by default: `robotic_arm_moveit_config/launch/demo.launch.py`, `rm_eng_action_server` (`publish_simulated_joint_states:=true`), `rm_eng_auto_control`, and `goal_state_publisher`.
-- Disabled by default: `hik_camera` (`use_hik_camera:=false`), `front_sign_detector` (`use_front_sign_detector:=false`), and `serial_port` (`use_serial_port:=false`).
-- Execution flags: `execute_trajectory:=false` and `publish_default_slot:=false`. MoveIt2 plans are logged without commanding arm execution until `execute_trajectory:=true` is passed explicitly.
-- Mine attachment (`publish_mine()`) is not invoked automatically during default startup.
+- Started by default: `robotic_arm_moveit_config/launch/demo.launch.py`, `rm_eng_action_server` (`publish_simulated_joint_states:=true`), `rm_eng_auto_control`, and `goal_state_publisher`.
+- Off by default: `hik_camera`, `front_sign_detector`, and `serial_port`.
+- Safety defaults: `execute_trajectory:=false` and `publish_default_slot:=false`. Planned trajectories are logged without commanding arm motion unless `execute_trajectory:=true` is set explicitly.
+- Mine collision attachment (`publish_mine()`) is not triggered automatically on startup.
 
-## Subsystems
+## Core Modules
 
-### Vision-Based Slot Localization
+**Slot Localization** — `front_sign_detector` segments the four slot corner markers and small indicator squares from `image_topic` (default `/camera1/image_raw`), then solves the slot and sucker poses with `SOLVEPNP_SQPNP` using `config/camera.yaml`. Stabilized poses on `/sucker_goal` are rate-limited by `goal_state_publisher` (default 10 s) before reaching `/goal_state`.
 
-`front_sign_detector` subscribes to `image_topic` (default `/camera1/image_raw`), segments the exchange-slot corner markers, orders the four corners with respect to the small indicator squares, and solves slot and sucker poses via `cv::solvePnP` (`SOLVEPNP_SQPNP`). Calibration is loaded from `share/front_sign_detector/config/camera.yaml` (override with `camera_config_path`), supporting both `distortion_coeff` and `distortion_coefficients` YAML keys. Debug windows are off by default (`show_debug_windows:=false`) for headless execution.
+**MoveIt2 & Planning Scene** — The arm uses KDL inverse kinematics and OMPL (`RRTstarkConfigDefault`). When `rm_eng_auto_control` receives a stabilized `/slot_state`, `SlotObstacle` updates the five box walls of the exchange slot in MoveIt2's `planning_scene`. Optional routines are included for a fixed test slot (`publish_default_slot:=true`), resource island obstacles, and attaching a mine box (`publish_mine()`).
 
-`goal_state_publisher` forwards stabilized poses from `/sucker_goal` to `/goal_state` at most once per `min_publish_interval_sec` (default `10.0` s) using full ROS timestamps, normalizing quaternions and resetting the baseline on timestamp rollback.
+**Joint Mapping & Serial Protocol** — `rm_eng_action_server` maps incoming `FollowJointTrajectory` waypoints by joint name onto the canonical 6-DOF order and publishes `/goal_joint_states`. `serial_port` exchanges packed 14-byte frames with the MCU (default `115200 8N1`):
 
-### MoveIt2 Motion Planning & Planning Scene Updates
-
-`robotic_arm` and `robotic_arm_moveit_config` define the 6-DOF manipulator (`yaw_joint_1`, `pitch_joint_1`, `pitch_joint_2`, `roll_joint_1`, `pitch_joint_3`, `roll_joint_2`) with KDL inverse kinematics and OMPL (`RRTstarkConfigDefault`).
-
-`rm_eng_auto_control` runs `MoveGroupInterface` on a dedicated executor thread (`rm_eng_move_group_client`), normalizes incoming pose quaternions, and updates the MoveIt2 `planning_scene` topic with box collision primitives generated by `SlotObstacle` whenever a stabilized `/slot_state` arrives. Optional helper routines exist for a hardcoded test slot (`publish_default_slot:=true`), resource island obstacles, and attaching a mine collision box (`publish_mine()`).
-
-### Serial Communication
-
-`rm_eng_action_server` validates `FollowJointTrajectory` goals by joint name, maps arbitrary joint orderings onto the canonical 6-DOF order, applies configurable segment timing (`trajectory_time_scale`, default `0.1`), and publishes `/goal_joint_states` (plus `/joint_states` when `publish_simulated_joint_states:=true`).
-
-`serial_port` manages all Boost.Asio I/O on a single thread with shared-ownership write buffers and timed reconnection (default `115200 8N1`, configurable via `baud_rate` and `configure_serial_options`). Both TX and RX use packed 14-byte structs:
+- TX (`joint_states_for_send`): `0xFF`, 6 x `int16`, `0xFE`
+- RX (`joint_states_`): `int16 mode`, 6 x `int16`
 
 | Index | Joint | TX Scale (`rad -> int16`) | Sign | RX Scale (`int16 -> rad`) |
 |---|---|---|---|---|
@@ -76,14 +67,7 @@ Running `global.launch.py` without overrides starts **planning and simulation on
 | 4 | `pitch_joint_3` | `8192 / 2pi` | `-` | `-2pi / 8192` |
 | 5 | `roll_joint_2` | `8192 / 2pi` | `+` | `(raw % 8192) * 2pi / 8192` |
 
-- TX (`joint_states_for_send`): `uint8 header (0xFF)`, 6 x `int16`, `uint8 tail (0xFE)` (14 bytes).
-- RX (`joint_states_`): `int16 mode`, 6 x `int16` (14 bytes).
-
-### Optional Hikvision Camera Adapter
-
-`src/third_party/hik_camera` is retained as the camera acquisition adapter for Hikvision USB3 cameras. It discovers a user-installed official Hikvision / Hikrobot MVS SDK under `/opt/MVS` (or `-DHIK_MVS_ROOT=/path/to/MVS`). Remove `src/third_party/hik_camera/COLCON_IGNORE` to include it in `colcon build`.
-
-## Installation & Launch (ROS 2 Humble)
+## Build & Launch (ROS 2 Humble)
 
 ```bash
 export ROS_DISTRO=humble
@@ -99,7 +83,9 @@ colcon build
 source install/setup.bash
 ```
 
-Default planning/simulation launch:
+To include the Hikvision camera driver, install the official MVS SDK and remove `src/third_party/hik_camera/COLCON_IGNORE` before running `colcon build`.
+
+Default launch:
 
 ```bash
 ros2 launch global_launch global.launch.py
@@ -109,20 +95,20 @@ Launch arguments:
 
 | Argument | Default | Description |
 |---|---|---|
-| `use_hik_camera` | `false` | Launch `hik_camera` driver |
+| `use_hik_camera` | `false` | Launch `hik_camera` |
 | `use_front_sign_detector` | `false` | Launch `front_sign_detector` |
-| `use_serial_port` | `false` | Launch `serial_port` bridge |
+| `use_serial_port` | `false` | Launch `serial_port` |
 | `execute_trajectory` | `false` | Execute planned MoveIt2 trajectories |
-| `publish_default_slot` | `false` | Publish hardcoded test slot at startup |
-| `publish_simulated_joint_states` | `true` | Publish `/joint_states` from `rm_eng_action_server` (set `false` when using `serial_port`) |
+| `publish_default_slot` | `false` | Publish fixed test slot at startup |
+| `publish_simulated_joint_states` | `true` | Publish `/joint_states` from `rm_eng_action_server` (set `false` with `serial_port`) |
 | `image_topic` | `/camera1/image_raw` | Input image topic for `front_sign_detector` |
-| `show_debug_windows` | `false` | Enable OpenCV `imshow` debug windows |
+| `show_debug_windows` | `false` | Show OpenCV debug windows |
 
-Sample `/goal_joint_states` recordings are documented in [examples/bags/README.md](examples/bags/README.md).
+Sample `/goal_joint_states` bags are stored under [examples/bags](examples/bags/README.md).
 
 ## Testing
 
-Standalone host checks (no ROS 2 required):
+Standalone host checks (no ROS 2 installation required):
 
 ```bash
 mkdir -p tests/build
@@ -137,4 +123,4 @@ pytest -v tests/test_workspace_integrity.py
 
 ## License
 
-Original code authored by Jinfeng Wang is licensed under the [MIT License](LICENSE). Generated MoveIt2 configurations, OSRF test templates, and `hik_camera` retain their respective upstream statuses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Original code by Jinfeng Wang is under the [MIT License](LICENSE). MoveIt2-generated configs, OSRF test files, and `hik_camera` retain their respective upstream terms; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
