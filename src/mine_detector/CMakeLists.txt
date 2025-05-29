@@ -20,6 +20,8 @@ find_package(rclcpp_components REQUIRED)
 find_package(cv_bridge REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(msg_interfaces REQUIRED)
+find_package(yaml-cpp REQUIRED)
+find_package(tf2 REQUIRED)
 ament_auto_find_build_dependencies()
 
 ament_auto_add_library(${PROJECT_NAME} SHARED
@@ -34,6 +36,8 @@ ament_target_dependencies(${PROJECT_NAME}
   sensor_msgs
   rclcpp_components
   geometry_msgs
+  msg_interfaces
+  tf2
 )
 
 target_include_directories(${PROJECT_NAME} PUBLIC
@@ -44,6 +48,7 @@ target_include_directories(${PROJECT_NAME} PUBLIC
 
 target_link_libraries(${PROJECT_NAME}
   ${OpenCV_LIBS}
+  yaml-cpp
 )
 
 RCLCPP_COMPONENTS_REGISTER_NODE(${PROJECT_NAME}
@@ -51,7 +56,7 @@ RCLCPP_COMPONENTS_REGISTER_NODE(${PROJECT_NAME}
   EXECUTABLE mine_detector_node
 )
 
-install(DIRECTORY launch
+install(DIRECTORY config launch
   DESTINATION share/${PROJECT_NAME}
 )
 

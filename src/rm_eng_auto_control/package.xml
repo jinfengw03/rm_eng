@@ -3,14 +3,16 @@
 <package format="3">
   <name>rm_eng_auto_control</name>
   <version>0.1.0</version>
-  <description>MoveIt2 planning and planning-scene node for the RoboMaster Engineer robotic arm.</description>
+  <description>MoveIt2 planning, runtime payload-aware collision modeling, and URDF update node for the RoboMaster Engineer robotic arm.</description>
   <maintainer email="jinfeng.wang25@gmail.com">Jinfeng Wang</maintainer>
   <license>MIT</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
 
+  <depend>ament_index_cpp</depend>
   <depend>rclcpp</depend>
   <depend>rclcpp_components</depend>
+  <depend>std_msgs</depend>
   <depend>tf2</depend>
   <depend>tf2_geometry_msgs</depend>
   <depend>geometry_msgs</depend>

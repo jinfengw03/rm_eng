@@ -11,6 +11,7 @@ find_package(geometry_msgs REQUIRED)
 find_package(rosidl_default_generators REQUIRED)
 set(msg_files
     "msg/SlotState.msg"
+    "msg/PayloadState.msg"
 )
 rosidl_generate_interfaces(${PROJECT_NAME}
   ${msg_files}
