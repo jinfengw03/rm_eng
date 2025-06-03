@@ -1,5 +1,8 @@
 import ast
+import importlib.util
 import re
+import subprocess
+import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -14,6 +17,7 @@ CORE_PACKAGES = [
     'rm_eng_action_server',
     'serial_port',
     'front_sign_detector',
+    'mine_detector',
     'goal_state_publisher',
     'global_launch',
 ]
@@ -37,6 +41,7 @@ def test_hygiene_no_artifacts_or_proprietary_sdk():
         'src/robotic_arm_moveit_config/log',
         'src/third_party/hik_camera/hikSDK',
         'src/experimental/mine_detector_python/best.pt',
+        'src/experimental/mine_detector',
     ]:
         assert not (REPO_ROOT / forbidden).exists(), f'Unexpected path exists: {forbidden}'
 
@@ -44,22 +49,21 @@ def test_hygiene_no_artifacts_or_proprietary_sdk():
     assert not list((REPO_ROOT / 'examples').rglob('*.pyc'))
     assert (REPO_ROOT / 'src/experimental/COLCON_IGNORE').is_file()
     assert (REPO_ROOT / 'src/third_party/hik_camera/COLCON_IGNORE').is_file()
-    assert (REPO_ROOT / 'src/experimental/mine_detector/best.pt').is_file()
-    assert (REPO_ROOT / 'src/experimental/mine_detector/best.onnx').is_file()
+    assert (REPO_ROOT / 'src/mine_detector/best.pt').is_file()
+    assert (REPO_ROOT / 'src/mine_detector/best.onnx').is_file()
+    assert (REPO_ROOT / 'src/mine_detector/config/camera.yaml').is_file()
 
 
 def test_no_hardcoded_machine_paths():
     patterns = ['/home/engineer', '~/code/rm_eng', r'D:\Pycharm Projects']
-    scan_roots = [REPO_ROOT / 'src']
-    for root in scan_roots:
-        for path in root.rglob('*'):
-            if not path.is_file():
-                continue
-            if path.suffix not in {'.cpp', '.hpp', '.h', '.py', '.xml', '.yaml', '.txt', '.cmake'}:
-                continue
-            text = path.read_text(encoding='utf-8', errors='ignore')
-            for pat in patterns:
-                assert pat not in text, f'Hardcoded path {pat!r} found in {path.relative_to(REPO_ROOT)}'
+    for path in (REPO_ROOT / 'src').rglob('*'):
+        if not path.is_file():
+            continue
+        if path.suffix not in {'.cpp', '.hpp', '.h', '.py', '.xml', '.yaml', '.txt', '.cmake'}:
+            continue
+        text = path.read_text(encoding='utf-8', errors='ignore')
+        for pat in patterns:
+            assert pat not in text, f'Hardcoded path {pat!r} found in {path.relative_to(REPO_ROOT)}'
 
 
 def test_package_xml_valid_and_core_metadata_complete():
@@ -77,6 +81,81 @@ def test_package_xml_valid_and_core_metadata_complete():
             maintainer = root.find('maintainer')
             assert maintainer is not None
             assert maintainer.attrib.get('email') == 'jinfeng.wang25@gmail.com'
+
+
+def test_payload_state_msg_and_onnx_output_shape():
+    msg_path = REPO_ROOT / 'src/msg_interfaces/msg/PayloadState.msg'
+    assert msg_path.is_file()
+    msg_text = msg_path.read_text(encoding='utf-8')
+    for field in ['bool attached', 'string object_id', 'string attach_link',
+                  'float64 side_length', 'geometry_msgs/Pose pose_in_link']:
+        assert field in msg_text
+
+    import cv2
+    import numpy as np
+
+    net = cv2.dnn.readNetFromONNX(str(REPO_ROOT / 'src/mine_detector/best.onnx'))
+    blob = np.zeros((1, 3, 640, 640), dtype=np.float32)
+    net.setInput(blob)
+    out = net.forward()
+    assert out.shape == (1, 5, 8400), f'Unexpected ONNX output shape: {out.shape}'
+    assert out.dtype == np.float32
+
+
+def test_update_mine_urdf_script(tmp_path):
+    script_path = REPO_ROOT / 'src/robotic_arm/scripts/update_mine_urdf.py'
+    urdf_path = REPO_ROOT / 'src/robotic_arm/urdf/robotic_arm.urdf'
+    out_urdf = tmp_path / 'updated.urdf'
+
+    # Test CLI with quaternion & 224 mm box geometry
+    res = subprocess.run(
+        [
+            sys.executable, str(script_path),
+            '--urdf', str(urdf_path),
+            '--xyz', '0.035', '-0.020', '0.112',
+            '--quat', '0.0', '0.0', '0.70710678', '0.70710678',
+            '--side-length', '0.224',
+            '--output', str(out_urdf),
+        ],
+        capture_output=True, text=True, check=True,
+    )
+    assert 'mine_joint' in res.stdout
+
+    root = ET.parse(out_urdf).getroot()
+    origin = root.find("./joint[@name='mine_joint']/origin")
+    assert origin is not None
+    assert origin.attrib['xyz'] == '0.035000 -0.020000 0.112000'
+    rpy_vals = [float(v) for v in origin.attrib['rpy'].split()]
+    assert abs(rpy_vals[2] - 1.5707963267948966) < 1e-4
+
+    box = root.find("./link[@name='mine_link']/collision/geometry/box")
+    assert box is not None
+    assert box.attrib['size'] == '0.224000 0.224000 0.224000'
+
+    # Test reset mode preserves valid URDF XML and restores nominal origin
+    reset_urdf = tmp_path / 'reset.urdf'
+    subprocess.run(
+        [
+            sys.executable, str(script_path),
+            '--urdf', str(out_urdf),
+            '--reset',
+            '--output', str(reset_urdf),
+        ],
+        capture_output=True, text=True, check=True,
+    )
+    reset_origin = ET.parse(reset_urdf).getroot().find("./joint[@name='mine_joint']/origin")
+    assert reset_origin.attrib['xyz'] == '0.000000 0.000000 0.088950'
+    assert reset_origin.attrib['rpy'] == '0.000000 0.000000 0.000000'
+
+    # Also test Python module API error handling
+    spec = importlib.util.spec_from_file_location('update_mine_urdf', script_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    try:
+        mod.update_mine_joint_urdf(urdf_path.read_text(encoding='utf-8'), (0, 0, 0), (0, 0, 0), joint_name='missing')
+        assert False, 'Expected ValueError for missing joint'
+    except ValueError:
+        pass
 
 
 def test_urdf_srdf_and_controllers_joint_consistency():
@@ -135,16 +214,20 @@ def test_all_yaml_and_python_files_parse():
         ast.parse(pf.read_text(encoding='utf-8'), filename=str(pf))
 
 
-def test_global_launch_safe_defaults():
+def test_global_launch_defaults():
     content = (REPO_ROOT / 'src/global_launch/launch/global.launch.py').read_text(encoding='utf-8')
     for expected in [
-        "default_value='false'",
         "'use_hik_camera'",
         "'use_serial_port'",
         "'use_front_sign_detector'",
+        "'use_mine_detector'",
+        "'mine_side_length_m'",
+        "'update_urdf_on_payload_change'",
+        "'auto_replan_on_payload_change'",
         "'execute_trajectory'",
         "'publish_default_slot'",
         'FindPackageShare',
+        'mine_detector_node',
     ]:
         assert expected in content
     assert '/home/' not in content

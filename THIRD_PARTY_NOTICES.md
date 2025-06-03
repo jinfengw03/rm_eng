@@ -15,6 +15,7 @@ The root [LICENSE](LICENSE) (MIT License) applies **only** to original source co
 | `rm_eng_action_server` | `src/rm_eng_action_server` | MIT | Original (Jinfeng Wang) | Jinfeng Wang |
 | `serial_port` | `src/serial_port` | MIT | Original (Jinfeng Wang) | Jinfeng Wang |
 | `front_sign_detector` | `src/front_sign_detector` | MIT | Original (Jinfeng Wang) | Jinfeng Wang |
+| `mine_detector` | `src/mine_detector` | MIT | Original (Jinfeng Wang) | Jinfeng Wang |
 | `goal_state_publisher` | `src/goal_state_publisher` | MIT | Original (Jinfeng Wang) | Jinfeng Wang |
 | `global_launch` | `src/global_launch` | MIT | Original (Jinfeng Wang) | Jinfeng Wang |
 
@@ -23,7 +24,6 @@ The root [LICENSE](LICENSE) (MIT License) applies **only** to original source co
 | Package | Path | License | Copyright / Origin | Maintainer |
 |---|---|---|---|---|
 | `side_sign_detector` | `src/experimental/side_sign_detector` | MIT | Original (Jinfeng Wang) | Jinfeng Wang |
-| `mine_detector` | `src/experimental/mine_detector` | MIT | Original (Jinfeng Wang) | Jinfeng Wang |
 | `mine_detector_python` | `src/experimental/mine_detector_python` | MIT (code); Apache-2.0 (`test/test_*.py`) | Original node code; OSRF Apache-2.0 lint test templates preserved | Jinfeng Wang |
 | `arm_control_test` | `src/experimental/arm_control_test` | MIT | Original (Jinfeng Wang) | Jinfeng Wang |
 | `d435i_test` | `src/experimental/d435i_test` | MIT (code); Apache-2.0 (`test/test_*.py`) | Original node code; OSRF Apache-2.0 lint test templates preserved | Jinfeng Wang |
