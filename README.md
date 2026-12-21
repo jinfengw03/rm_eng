@@ -1,6 +1,6 @@
 # rm_eng
 
-ROS 2 Humble workspace for a 6-DOF RoboMaster Engineer robotic arm. It covers monocular exchange-slot localization, 224 mm cube mine offset detection with runtime URDF/planning-scene payload updates, MoveIt2 motion planning, and a serial bridge to the onboard MCU.
+ROS 2 Humble workspace for a 6-DOF RoboMaster Engineer robotic arm. It covers monocular exchange-slot localization, 224 mm cubic payload (RoboMaster ore cube) offset detection with runtime URDF/planning-scene payload updates, MoveIt2 motion planning, and a serial bridge to the onboard MCU.
 
 ## Architecture
 
@@ -9,7 +9,7 @@ ROS 2 Humble workspace for a 6-DOF RoboMaster Engineer robotic arm. It covers mo
 ```mermaid
 flowchart LR
     Cam[hik_camera<br/>optional third_party] --> Det[front_sign_detector<br/>SQPnP localization]
-    Cam --> Mine[mine_detector<br/>YOLOv8 + 224 mm PnP]
+    Cam --> Mine[mine_detector<br/>YOLOv8 + 224 mm cube PnP]
     Det -->|/slot_state| Plan[rm_eng_auto_control<br/>MoveIt2 + Planning Scene + URDF]
     Det -->|/sucker_goal| Goal[goal_state_publisher<br/>throttled forwarder]
     Mine -->|/payload_state| Plan
@@ -31,7 +31,7 @@ Core pipeline (`src/`, built by default):
 | [robotic_arm](src/robotic_arm) | 6-DOF URDF, STL meshes, and `update_mine_urdf.py` CLI updater |
 | [robotic_arm_moveit_config](src/robotic_arm_moveit_config) | MoveIt2 SRDF, KDL kinematics, OMPL, and controller configs (BSD) |
 | [front_sign_detector](src/front_sign_detector) | Monocular SQPnP detector for front exchange-slot pose |
-| [mine_detector](src/mine_detector) | YOLOv8 ONNX detector and 224 mm cube offset estimator (`best.onnx`, `best.pt`) |
+| [mine_detector](src/mine_detector) | YOLOv8 ONNX detector and 224 mm payload cube offset estimator (`best.onnx`, `best.pt`) |
 | [goal_state_publisher](src/goal_state_publisher) | Rate-limits `/sucker_goal` onto `/goal_state` |
 | [rm_eng_auto_control](src/rm_eng_auto_control) | MoveIt2 planning, `SlotObstacle` scene updates, payload collision, and URDF republishing |
 | [rm_eng_action_server](src/rm_eng_action_server) | `FollowJointTrajectory` server with name-based 6-DOF mapping |
@@ -54,7 +54,7 @@ Running `global.launch.py` without arguments starts MoveIt2 planning/simulation 
 
 **Slot Localization** — `front_sign_detector` segments the four slot corner markers and small indicator squares from `image_topic` (default `/camera1/image_raw`), then solves the slot and sucker poses with `SOLVEPNP_SQPNP` using `config/camera.yaml`. Stabilized poses on `/sucker_goal` are rate-limited by `goal_state_publisher` (default 10 s) before reaching `/goal_state`.
 
-**Mine Payload Estimation & URDF Update** — `mine_detector` runs OpenCV DNN on the bundled single-class YOLOv8 ONNX model (`(1, 5, 8400)`), estimates the 224 mm cube offset relative to `roll_link_2` via square PnP (`SOLVEPNP_IPPE_SQUARE`), and publishes stabilized poses on `/payload_state`. When `rm_eng_auto_control` receives a payload update, it:
+**Payload Pose Estimation & URDF Update** — `mine_detector` runs OpenCV DNN on the bundled single-class YOLOv8 ONNX model (`(1, 5, 8400)`), estimates the 224 mm payload cube offset relative to `roll_link_2` via square PnP (`SOLVEPNP_IPPE_SQUARE`), and publishes stabilized poses on `/payload_state`. When `rm_eng_auto_control` receives a payload update, it:
 
 1. updates the attached `mine_cube` collision box in MoveIt2's `planning_scene`,
 2. patches `mine_joint`'s `<origin>` in memory and republishes `robot_description` (and optionally writes to `updated_urdf_output_path`),
@@ -116,7 +116,7 @@ Launch arguments:
 | Argument | Default | Description |
 |---|---|---|
 | `use_mine_detector` | `true` | Launch `mine_detector` |
-| `mine_side_length_m` | `0.224` | Cube mine side length (m) |
+| `mine_side_length_m` | `0.224` | Payload cube side length (m) |
 | `update_urdf_on_payload_change` | `true` | Patch `mine_joint` and republish `robot_description` |
 | `auto_replan_on_payload_change` | `true` | Replan when payload attachment or offset changes |
 | `use_hik_camera` | `false` | Launch `hik_camera` |
