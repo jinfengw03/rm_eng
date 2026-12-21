@@ -1,185 +1,256 @@
 #include "rm_eng_action_server/rm_eng_action_server.hpp"
+
 #include "rclcpp_components/register_node_macro.hpp"
-rm_eng_action_server::rm_eng_action_server(const rclcpp::NodeOptions& options) : Node("rm_eng_action_server",options)
-{
-    //    control_msgs::FollowJointTrajectoryAction
-    //serial_port->init();
-    this->action_server_ = rclcpp_action::create_server<FollowJointTrajectory>(
-                this, "/robotic_arm_controller/follow_joint_trajectory",
-                std::bind(&rm_eng_action_server::handle_goal, this, std::placeholders::_1, std::placeholders::_2),
-                std::bind(&rm_eng_action_server::handle_cancel, this, std::placeholders::_1),
-                std::bind(&rm_eng_action_server::handle_accepted, this, std::placeholders::_1));
 
-    rclcpp::QoS qos(10);
-    mJointStates = {-0.872, 2.355, -1.57, 0.0, 0.0, 0.0, 0.0};
-    //joint_states_subscriber = this->create_subscription<sensor_msgs::msg::JointState>("joint_states_for_send", qos, [this](const sensor_msgs::msg::JointState::SharedPtr msg){
-    //    mJointStates = msg->position;
-    //});
-    joint_states_publisher = this->create_publisher<sensor_msgs::msg::JointState>("joint_states",qos);
-    goal_joint_states_publisher = this->create_publisher<sensor_msgs::msg::JointState>("goal_joint_states",qos);
-    std::thread{std::bind(&rm_eng_action_server::publish_joint_states, this)}
-    .detach();
+#include <chrono>
+#include <iomanip>
+#include <sstream>
+
+namespace {
+struct ActiveGoalGuard {
+  std::atomic<bool>& flag;
+  ~ActiveGoalGuard() { flag.store(false); }
+};
+}  // namespace
+
+rm_eng_action_server::rm_eng_action_server(const rclcpp::NodeOptions& options)
+: Node("rm_eng_action_server", options)
+{
+  canonical_joint_names_.assign(
+    action_server_utils::kCanonicalJointNames.begin(),
+    action_server_utils::kCanonicalJointNames.end());
+
+  trajectory_time_scale_ = this->declare_parameter<double>("trajectory_time_scale", 0.1);
+  publish_simulated_joint_states_ = this->declare_parameter<bool>(
+    "publish_simulated_joint_states", true);
+  joint_state_publish_rate_hz_ = this->declare_parameter<double>(
+    "joint_state_publish_rate_hz", 20.0);
+  if (joint_state_publish_rate_hz_ <= 0.0) {
+    joint_state_publish_rate_hz_ = 20.0;
+  }
+
+  // Canonical order: [yaw_joint_1, pitch_joint_1, pitch_joint_2, roll_joint_1, pitch_joint_3, roll_joint_2]
+  const std::vector<double> default_init = {0.0, -0.872, 2.355, 0.0, -1.57, 0.0};
+  auto init_positions = this->declare_parameter<std::vector<double>>(
+    "initial_joint_positions", default_init);
+  if (init_positions.size() != canonical_joint_names_.size()) {
+    RCLCPP_WARN(
+      this->get_logger(),
+      "initial_joint_positions size (%zu) != %zu; falling back to defaults",
+      init_positions.size(), canonical_joint_names_.size());
+    init_positions = default_init;
+  }
+  mJointStates_ = init_positions;
+
+  rclcpp::QoS qos(10);
+  joint_states_publisher_ = this->create_publisher<JointStateMsg>("joint_states", qos);
+  goal_joint_states_publisher_ = this->create_publisher<JointStateMsg>("goal_joint_states", qos);
+
+  action_server_ = rclcpp_action::create_server<FollowJointTrajectory>(
+    this,
+    "/robotic_arm_controller/follow_joint_trajectory",
+    std::bind(&rm_eng_action_server::handle_goal, this, std::placeholders::_1, std::placeholders::_2),
+    std::bind(&rm_eng_action_server::handle_cancel, this, std::placeholders::_1),
+    std::bind(&rm_eng_action_server::handle_accepted, this, std::placeholders::_1));
+
+  if (publish_simulated_joint_states_) {
+    joint_state_pub_thread_ = std::thread(&rm_eng_action_server::publish_joint_states, this);
+  }
 }
 
-rclcpp_action::GoalResponse rm_eng_action_server::handle_goal(const rclcpp_action::GoalUUID &uuid, std::shared_ptr<const FollowJointTrajectory::Goal> goal)
+rm_eng_action_server::~rm_eng_action_server()
 {
-    RCLCPP_INFO(this->get_logger(), "Received goal request");
-    RCLCPP_INFO(this->get_logger(),goal->trajectory.header.frame_id.c_str());
-
-    int pointSize = goal->trajectory.points.size();
-    if(pointSize > 0)
-    {
-        for(int i = 0; i < pointSize; i++)
-        {
-            auto point = goal->trajectory.points.at(i);
-            RCLCPP_INFO(this->get_logger(), "point[%d]: joint[1]:%f,joint[2]:%f,joint[3]:%f,joint[4]:%f,joint[5]:%f,joint[6]:%f, joint[7]:%f", i, point.positions[0],point.positions[1],point.positions[2],point.positions[3],point.positions[4],point.positions[5]);
-        }
+  stop_requested_.store(true);
+  {
+    std::lock_guard<std::mutex> lock(exec_thread_mutex_);
+    if (exec_thread_.joinable()) {
+      exec_thread_.join();
     }
-
-   (void)uuid;
-
-    return rclcpp_action::GoalResponse::ACCEPT_AND_EXECUTE;
+  }
+  if (joint_state_pub_thread_.joinable()) {
+    joint_state_pub_thread_.join();
+  }
 }
 
-rclcpp_action::CancelResponse rm_eng_action_server::handle_cancel(const std::shared_ptr<GoalHandleFJT> goal_handle)
+rclcpp_action::GoalResponse rm_eng_action_server::handle_goal(
+  const rclcpp_action::GoalUUID& /*uuid*/,
+  std::shared_ptr<const FollowJointTrajectory::Goal> goal)
 {
-    RCLCPP_INFO(this->get_logger(), "Received request to cancel goal");
-    (void)goal_handle;
-    return rclcpp_action::CancelResponse::ACCEPT;
+  RCLCPP_INFO(
+    this->get_logger(), "Received goal request (frame_id: %s)",
+    goal->trajectory.header.frame_id.c_str());
+
+  if (goal_active_.load()) {
+    RCLCPP_WARN(
+      this->get_logger(),
+      "Rejecting goal: another trajectory is already executing");
+    return rclcpp_action::GoalResponse::REJECT;
+  }
+
+  std::vector<std::size_t> point_sizes;
+  point_sizes.reserve(goal->trajectory.points.size());
+  for (const auto& pt : goal->trajectory.points) {
+    point_sizes.push_back(pt.positions.size());
+  }
+
+  std::vector<std::size_t> joint_map;
+  std::string err;
+  if (!action_server_utils::validateTrajectory(
+        goal->trajectory.joint_names, point_sizes, canonical_joint_names_, joint_map, &err))
+  {
+    RCLCPP_ERROR(this->get_logger(), "Rejecting invalid trajectory: %s", err.c_str());
+    return rclcpp_action::GoalResponse::REJECT;
+  }
+
+  for (std::size_t i = 0; i < goal->trajectory.points.size(); ++i) {
+    const auto& pt = goal->trajectory.points[i];
+    std::ostringstream oss;
+    oss << "point[" << i << "]:";
+    for (std::size_t j = 0; j < goal->trajectory.joint_names.size(); ++j) {
+      oss << " " << goal->trajectory.joint_names[j] << "="
+          << std::fixed << std::setprecision(4) << pt.positions[j];
+    }
+    RCLCPP_DEBUG(this->get_logger(), "%s", oss.str().c_str());
+  }
+
+  bool expected = false;
+  if (!goal_active_.compare_exchange_strong(expected, true)) {
+    RCLCPP_WARN(this->get_logger(), "Rejecting concurrent goal");
+    return rclcpp_action::GoalResponse::REJECT;
+  }
+
+  return rclcpp_action::GoalResponse::ACCEPT_AND_EXECUTE;
 }
 
-void rm_eng_action_server::execute_move(const std::shared_ptr<GoalHandleFJT> goal_handle)
+rclcpp_action::CancelResponse rm_eng_action_server::handle_cancel(
+  const std::shared_ptr<GoalHandleFJT> /*goal_handle*/)
 {
-    const auto goal = goal_handle->get_goal();
+  RCLCPP_INFO(this->get_logger(), "Received request to cancel goal");
+  return rclcpp_action::CancelResponse::ACCEPT;
+}
 
-    RCLCPP_INFO(this->get_logger(), "Start to move!");
-
+void rm_eng_action_server::handle_accepted(const std::shared_ptr<GoalHandleFJT> goal_handle)
+{
+  const auto goal = goal_handle->get_goal();
+  std::vector<std::size_t> joint_map;
+  std::string err;
+  if (!action_server_utils::buildJointIndexMap(
+        goal->trajectory.joint_names, canonical_joint_names_, joint_map, &err))
+  {
     auto result = std::make_shared<FollowJointTrajectory::Result>();
+    result->error_code = FollowJointTrajectory::Result::INVALID_JOINTS;
+    result->error_string = err;
+    goal_active_.store(false);
+    goal_handle->abort(result);
+    return;
+  }
 
-    auto trjPointsSize = goal->trajectory.points.size();
-    int trjIdx = 0;
+  std::lock_guard<std::mutex> lock(exec_thread_mutex_);
+  if (exec_thread_.joinable()) {
+    exec_thread_.join();
+  }
+  exec_thread_ = std::thread(
+    &rm_eng_action_server::execute_move, this, goal_handle, std::move(joint_map));
+}
 
-    while (rclcpp::ok() && trjIdx < trjPointsSize) {
-        auto point =  goal->trajectory.points.at(trjIdx);
-        // 按照轨迹指定的时间，进行等待
-        if(trjIdx > 0)
-        {
-            auto last_time = goal->trajectory.points.at(trjIdx - 1).time_from_start;
-            auto current_time = goal->trajectory.points.at(trjIdx).time_from_start;
+void rm_eng_action_server::execute_move(
+  const std::shared_ptr<GoalHandleFJT> goal_handle,
+  std::vector<std::size_t> joint_map)
+{
+  ActiveGoalGuard guard{goal_active_};
+  const auto goal = goal_handle->get_goal();
+  auto result = std::make_shared<FollowJointTrajectory::Result>();
 
-            rclcpp::Time time1(last_time.sec, last_time.nanosec);
-            rclcpp::Time time2(current_time.sec, current_time.nanosec);
-            auto time_to_sleep = time2 - time1;
+  RCLCPP_INFO(
+    this->get_logger(), "Executing trajectory (%zu waypoints, time_scale=%.3f)",
+    goal->trajectory.points.size(), trajectory_time_scale_);
 
-            int64_t duration = ((int64_t)time_to_sleep.seconds()) * 1e9 + time_to_sleep.nanoseconds();
-            std::chrono::nanoseconds ns(duration / 10);
-
-
-            rclcpp::sleep_for(ns);
-        }
-
-        auto feedback = std::make_shared<FollowJointTrajectory::Feedback>();
-        feedback->header.frame_id = goal->trajectory.header.frame_id;
-        feedback->header.stamp = goal->trajectory.header.stamp;
-        feedback->joint_names = goal->trajectory.joint_names;
-        //use mJointStates to simulate the actual joint states(needs conversion)
-        feedback->actual.positions = mJointStates;
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            for(int i = 0; i < static_cast<int>(point.positions.size()); i++)
-            {
-                mJointStates[i] = point.positions.at(i);
-            }
-        }
-        JointStateMsg msg;
-        msg.header.frame_id = "base_link";
-        msg.header.stamp = this->now();
-        msg.name = {"pitch_joint_1", "pitch_joint_2", "pitch_joint_3", "roll_joint_1", "roll_joint_2", "shift_joint", "yaw_joint_1"};
-        msg.position = mJointStates;
-        goal_joint_states_publisher->publish(msg);
-
-        goal_handle->publish_feedback(feedback);
-        /*检测任务是否被取消*/
-        if (goal_handle->is_canceling()) {
-            result->error_code = -1;
-            result->error_string = "has cancel";
-            goal_handle->canceled(result);
-            RCLCPP_INFO(this->get_logger(), "Goal Canceled");
-            return;
-        }
-        RCLCPP_INFO(this->get_logger(), "Publish Feedback"); /*Publish feedback*/
-
-        trjIdx++;
-
-        //        rate.sleep();
+  for (std::size_t idx = 0; idx < goal->trajectory.points.size(); ++idx) {
+    if (!rclcpp::ok() || stop_requested_.load()) {
+      result->error_code = FollowJointTrajectory::Result::GOAL_TOLERANCE_VIOLATED;
+      result->error_string = "action server shutting down";
+      goal_handle->abort(result);
+      return;
+    }
+    if (goal_handle->is_canceling()) {
+      result->error_code = -1;
+      result->error_string = "goal canceled";
+      goal_handle->canceled(result);
+      RCLCPP_INFO(this->get_logger(), "Goal canceled");
+      return;
     }
 
-//    result->pose = robot.get_current_pose();
-    result->error_code = 0;
-    result->error_string = "";
+    if (idx > 0) {
+      const auto& prev_t = goal->trajectory.points[idx - 1].time_from_start;
+      const auto& curr_t = goal->trajectory.points[idx].time_from_start;
+      const int64_t sleep_ns = action_server_utils::computeSegmentSleepNs(
+        prev_t.sec, prev_t.nanosec, curr_t.sec, curr_t.nanosec, trajectory_time_scale_);
+      if (sleep_ns > 0) {
+        rclcpp::sleep_for(std::chrono::nanoseconds(sleep_ns));
+      }
+    }
 
-    goal_handle->succeed(result);
-    RCLCPP_INFO(this->get_logger(), "Goal Succeeded");
-}
+    if (goal_handle->is_canceling()) {
+      result->error_code = -1;
+      result->error_string = "goal canceled";
+      goal_handle->canceled(result);
+      RCLCPP_INFO(this->get_logger(), "Goal canceled");
+      return;
+    }
 
-//void rm_eng_action_server::execute(const std::shared_ptr<GoalHandleFJT> goal_handle)
-//{
-//    RCLCPP_INFO(this->get_logger(), "Start to move!");
-//    auto result = std::make_shared<FollowJointTrajectory::Result>();
-//    auto goal = goal_handle->get_goal();
-//    auto trjPointsSize = goal->trajectory.points.size();
-//    auto finalPoint = goal->trajectory.points.at(trjPointsSize - 1);
-//    goalJointStates.header = goalJointStateHeader;
-//
-//    goalJointStates.yaw_joint_1 = static_cast<int16_t>(finalPoint.positions[0] / M_PI / 2 * 65536);
-//    goalJointStates.pitch_joint_1 = static_cast<int16_t>(finalPoint.positions[1] / M_PI / 2 * 65536);
-//    goalJointStates.pitch_joint_2 = static_cast<int16_t>(finalPoint.positions[2] / M_PI / 2 * 65536);
-//    goalJointStates.roll_joint_1 = static_cast<int16_t>(finalPoint.positions[3] / M_PI / 2 * 65536);
-//    goalJointStates.pitch_joint_3 = static_cast<int16_t>(finalPoint.positions[4] / M_PI / 2 * 8192);
-//    goalJointStates.roll_joint_2 = static_cast<int16_t>(finalPoint.positions[5] / M_PI / 2 * 8192);
-//    std::vector<int16_t> readyToSendJS = parseJointStates(goalJointStates);
-//    for(auto& point : goal->trajectory.joint_names)
-//    {
-//        RCLCPP_INFO(this->get_logger(), "joint name: %s", point.c_str());
-//    }
-//    RCLCPP_INFO(this->get_logger(), "Send joint states to serial port");
-//    result->error_code = 0;
-//    result->error_string = "";
-//    goal_handle->succeed(result);
-//    RCLCPP_INFO(this->get_logger(), "Goal Succeeded");
-//}
+    std::vector<double> snapshot;
+    std::string err;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (!action_server_utils::applyWaypointToJointState(
+            goal->trajectory.points[idx].positions, joint_map, mJointStates_, &err))
+      {
+        result->error_code = FollowJointTrajectory::Result::INVALID_GOAL;
+        result->error_string = err;
+        goal_handle->abort(result);
+        RCLCPP_ERROR(this->get_logger(), "Failed applying waypoint %zu: %s", idx, err.c_str());
+        return;
+      }
+      snapshot = mJointStates_;
+    }
 
-void rm_eng_action_server::handle_accepted(const std::shared_ptr<GoalHandleFJT> goal_handle) {
-    using std::placeholders::_1;
-    std::thread{std::bind(&rm_eng_action_server::execute_move, this, _1), goal_handle}.detach();
-}
+    JointStateMsg msg;
+    msg.header.frame_id = "base_link";
+    msg.header.stamp = this->now();
+    msg.name = canonical_joint_names_;
+    msg.position = snapshot;
+    goal_joint_states_publisher_->publish(msg);
 
-std::vector<int16_t> rm_eng_action_server::parseJointStates(joint_states_for_send goal_joint_states) {
-    std::vector<int16_t> jointStates(sizeof(joint_states_for_send) / sizeof(int16_t));
-    memcpy(&jointStates[0], &goal_joint_states, sizeof(joint_states_for_send));
-    return jointStates;
+    auto feedback = std::make_shared<FollowJointTrajectory::Feedback>();
+    feedback->header.frame_id = goal->trajectory.header.frame_id;
+    feedback->header.stamp = msg.header.stamp;
+    feedback->joint_names = canonical_joint_names_;
+    feedback->actual.positions = snapshot;
+    feedback->desired.positions = snapshot;
+    goal_handle->publish_feedback(feedback);
+  }
+
+  result->error_code = FollowJointTrajectory::Result::SUCCESSFUL;
+  result->error_string = "";
+  goal_handle->succeed(result);
+  RCLCPP_INFO(this->get_logger(), "Goal succeeded");
 }
 
 void rm_eng_action_server::publish_joint_states()
 {
-    rclcpp::Rate rate = rclcpp::Rate(20); // 定时进行操作
-    while (rclcpp::ok()) {
-        sensor_msgs::msg::JointState jointStates;
-        jointStates.header.frame_id = "";
-        jointStates.header.stamp = this->now();
-
-        
-        jointStates.name = {"pitch_joint_1", "pitch_joint_2", "pitch_joint_3", "roll_joint_1", "roll_joint_2", "shift_joint", "yaw_joint_1"};
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            jointStates.position = mJointStates;
-        }
-
-        joint_states_publisher->publish(jointStates);
-        rate.sleep();
+  rclcpp::Rate rate(joint_state_publish_rate_hz_);
+  while (rclcpp::ok() && !stop_requested_.load()) {
+    JointStateMsg joint_states;
+    joint_states.header.frame_id = "base_link";
+    joint_states.header.stamp = this->now();
+    joint_states.name = canonical_joint_names_;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      joint_states.position = mJointStates_;
     }
+    joint_states_publisher_->publish(joint_states);
+    rate.sleep();
+  }
 }
 
-RCLCPP_COMPONENTS_REGISTER_NODE(
-    rm_eng_action_server
-)
+RCLCPP_COMPONENTS_REGISTER_NODE(rm_eng_action_server)

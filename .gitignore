@@ -1,0 +1,33 @@
+# ROS 2 / colcon workspace artifacts
+build/
+install/
+log/
+
+# Python caches and packaging
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# C++ / CMake / IDE
+cmake-build-*/
+compile_commands.json
+.cache/
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Local test build artifacts and temporary database journals
+tests/build/
+*.db3-journal
+*.db3-wal
+*.db3-shm
+
+# Locally installed proprietary SDK drops (never commit)
+src/third_party/hik_camera/hikSDK/
